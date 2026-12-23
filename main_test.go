@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestParseTestNames(t *testing.T) {
 	got := parseTestNames("TestAlpha\nTestBeta\nBenchmarkThing\nExampleThing\nok example.com/p [no tests to run]\nTestAlpha\n")
@@ -37,5 +41,21 @@ func TestCygwinPathToWindows(t *testing.T) {
 		if got != tt.want || ok != tt.ok {
 			t.Errorf("cygwinPathToWindows(%q) = (%q, %v), want (%q, %v)", tt.input, got, ok, tt.want, tt.ok)
 		}
+	}
+}
+
+func TestEnsureLogDir(t *testing.T) {
+	root := t.TempDir()
+	logDir := filepath.Join(root, "errors", "nested")
+	r := &runner{logDir: logDir}
+	if err := r.ensureLogDir(); err != nil {
+		t.Fatalf("ensureLogDir() error = %v", err)
+	}
+	info, err := os.Stat(logDir)
+	if err != nil {
+		t.Fatalf("errors directory was not created: %v", err)
+	}
+	if !info.IsDir() {
+		t.Fatalf("created path is not a directory")
 	}
 }
