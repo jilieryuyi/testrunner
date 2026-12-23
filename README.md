@@ -24,7 +24,7 @@ go build -o testrunner.exe .
 .\testrunner.exe D:\workspace\my-go-project
 ```
 
-Cygwin paths are also accepted when running the Windows executable from a Cygwin shell. For example, `/cygdrive/d/github/my-go-project` is converted to `D:\\github\\my-go-project` before the project directory is resolved.
+Cygwin paths are also accepted when running the Windows executable from a Cygwin shell. For example, `/cygdrive/d/github/my-go-project` is converted to `D:\github\my-go-project` before the project directory is resolved.
 
 Or run without building a separate executable:
 
