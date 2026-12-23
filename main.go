@@ -105,7 +105,7 @@ func fatal(err error) {
 
 func (r *runner) run() error {
 	fmt.Printf("Project: %s\n", r.cfg.root)
-	packages, result := r.command(0, "go", "list", "./...")
+	packages, result := r.command(0, "go", "list", "-e", "-f={{.ImportPath}}", "./...")
 	if result.err != nil {
 		return fmt.Errorf("go list ./... failed: %w\n%s", result.err, strings.TrimSpace(string(result.output)))
 	}
