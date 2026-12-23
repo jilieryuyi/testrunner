@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -67,7 +68,13 @@ func main() {
 		os.Exit(2)
 	}
 
-	root, err := filepath.Abs(flag.Arg(0))
+	inputPath := flag.Arg(0)
+	if runtime.GOOS == "windows" {
+		if converted, ok := cygwinPathToWindows(inputPath); ok {
+			inputPath = converted
+		}
+	}
+	root, err := filepath.Abs(inputPath)
 	if err != nil {
 		fatal(err)
 	}
@@ -97,6 +104,30 @@ func main() {
 	if r.failed > 0 || r.listError > 0 {
 		os.Exit(1)
 	}
+}
+
+// cygwinPathToWindows converts /cygdrive/<drive>/... paths to Windows paths.
+// It is kept platform-independent so the conversion can be unit-tested on any host.
+func cygwinPathToWindows(path string) (string, bool) {
+	const prefix = "/cygdrive/"
+	if !strings.HasPrefix(path, prefix) || len(path) < len(prefix)+1 {
+		return path, false
+	}
+	drive := path[len(prefix)]
+	if drive < 'a' || drive > 'z' {
+		if drive < 'A' || drive > 'Z' {
+			return path, false
+		}
+	}
+	rest := path[len(prefix)+1:]
+	if rest != "" && rest[0] != '/' {
+		return path, false
+	}
+	rest = strings.TrimPrefix(rest, "/")
+	if rest == "" {
+		return string([]byte{drive, ':'}) + string(filepath.Separator), true
+	}
+	return string([]byte{drive, ':'}) + string(filepath.Separator) + strings.ReplaceAll(rest, "/", string(filepath.Separator)), true
 }
 
 func fatal(err error) {
