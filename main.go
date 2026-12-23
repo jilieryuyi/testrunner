@@ -19,7 +19,7 @@ import (
 
 const version = "0.1.0"
 
-var testNameRE = regexp.MustCompile(\`^Test[^\s]*$\`)
+var testNameRE = regexp.MustCompile("^Test[^\\s]*$")
 
 type config struct {
 	root    string
