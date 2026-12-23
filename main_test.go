@@ -17,3 +17,25 @@ func TestSanitize(t *testing.T) {
 		t.Fatalf("empty sanitize = %q", got)
 	}
 }
+
+func TestCygwinPathToWindows(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+		ok    bool
+	}{
+		{"/cygdrive/d/github", "d:\\github", true},
+		{"/cygdrive/C/work/project", "C:\\work\\project", true},
+		{"/cygdrive/d", "d:\\", true},
+		{"/cygdrive/d/", "d:\\", true},
+		{"/cygdrive/dx/path", "/cygdrive/dx/path", false},
+		{"/cygdrive/1/path", "/cygdrive/1/path", false},
+		{"/tmp/project", "/tmp/project", false},
+	}
+	for _, tt := range tests {
+		got, ok := cygwinPathToWindows(tt.input)
+		if got != tt.want || ok != tt.ok {
+			t.Errorf("cygwinPathToWindows(%q) = (%q, %v), want (%q, %v)", tt.input, got, ok, tt.want, tt.ok)
+		}
+	}
+}
