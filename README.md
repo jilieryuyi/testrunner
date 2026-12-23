@@ -44,7 +44,7 @@ Disable the timeout:
 
 ## Execution behavior
 
-1. `go list ./...` discovers packages in the target module.
+1. `go list -e -f={{.ImportPath}} ./...` discovers packages in the target module while retaining packages with package-level errors so their failures can be logged separately.
 2. For each package, `go test -list=^Test` discovers top-level test functions.
 3. Each discovered test is invoked in its own `go test` process with `-run`, `-count=1`, and `-parallel=1`.
 4. Packages and tests are processed sequentially. A failure does not prevent later tests from running.
