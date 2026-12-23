@@ -127,7 +127,7 @@ func cygwinPathToWindows(path string) (string, bool) {
 	if rest == "" {
 		return string([]byte{drive, ':'}) + "\\", true
 	}
-	return string([]byte{drive, ':'}) + string(filepath.Separator) + strings.ReplaceAll(rest, "/", string(filepath.Separator)), true
+	return string([]byte{drive, ':'}) + "\\" + strings.ReplaceAll(rest, "/", "\\"), true
 }
 
 func fatal(err error) {
