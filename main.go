@@ -125,7 +125,7 @@ func cygwinPathToWindows(path string) (string, bool) {
 	}
 	rest = strings.TrimPrefix(rest, "/")
 	if rest == "" {
-		return string([]byte{drive, ':'}) + string(filepath.Separator), true
+		return string([]byte{drive, ':'}) + "\\", true
 	}
 	return string([]byte{drive, ':'}) + string(filepath.Separator) + strings.ReplaceAll(rest, "/", string(filepath.Separator)), true
 }
