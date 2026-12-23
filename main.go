@@ -18,7 +18,7 @@ import (
 
 const version = "0.1.0"
 
-var testNameRE = regexp.MustCompile("^Test[^\\s]*$")
+var testNameRE = regexp.MustCompile(\`^Test[^\s]*$\`)
 
 type config struct {
 	root    string
@@ -39,6 +39,7 @@ type runner struct {
 type commandResult struct {
 	output   []byte
 	err      error
+	command  string
 	started  time.Time
 	duration time.Duration
 }
@@ -176,7 +177,8 @@ func (r *runner) command(timeout time.Duration, name string, args ...string) ([]
 	if ctx.Err() == context.DeadlineExceeded {
 		err = fmt.Errorf("command timed out after %s: %w", timeout, ctx.Err())
 	}
-	return output, commandResult{output: output, err: err, started: started, duration: time.Since(started)}
+	commandLine := strings.Join(append([]string{name}, args...), " ")
+	return output, commandResult{output: output, err: err, command: commandLine, started: started, duration: time.Since(started)}
 }
 
 func parseTestNames(output string) []string {
@@ -208,7 +210,7 @@ func (r *runner) writeLog(pkg, test string, result commandResult, reason string)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "Package: %s\nTest: %s\nReason: %s\nStarted: %s\nDuration: %s\n\n", pkg, test, reason, result.started.Format(time.RFC3339), result.duration)
-	fmt.Fprintf(&b, "Command: go test -count=1 -run=%s -parallel=1 %s\n\n", regexp.QuoteMeta(test), pkg)
+	fmt.Fprintf(&b, "Command: %s\n\n", result.command)
 	b.WriteString("========== Combined output (stdout + stderr) ==========\n")
 	if len(result.output) == 0 {
 		b.WriteString("<no output>\n")
