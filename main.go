@@ -136,6 +136,9 @@ func fatal(err error) {
 }
 
 func (r *runner) run() error {
+	if err := r.ensureLogDir(); err != nil {
+		return err
+	}
 	fmt.Printf("Project: %s\n", r.cfg.root)
 	packages, result := r.command(0, "go", "list", "-e", "-f={{.ImportPath}}", "./...")
 	if result.err != nil {
@@ -230,9 +233,16 @@ func parseTestNames(output string) []string {
 	return tests
 }
 
-func (r *runner) writeLog(pkg, test string, result commandResult, reason string) error {
+func (r *runner) ensureLogDir() error {
 	if err := os.MkdirAll(r.logDir, 0o755); err != nil {
 		return fmt.Errorf("create error log directory: %w", err)
+	}
+	return nil
+}
+
+func (r *runner) writeLog(pkg, test string, result commandResult, reason string) error {
+	if err := r.ensureLogDir(); err != nil {
+		return err
 	}
 	identity := pkg + "\x00" + test
 	sum := sha256.Sum256([]byte(identity))
