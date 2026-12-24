@@ -1,123 +1,81 @@
 # testrunner
 
-`testrunner` is a Go command-line tool that discovers and executes each top-level `TestXxx` function in a Go module **in a separate process, one at a time**. Failed test output is saved under the target project's `errors/` directory.
+testrunner discovers each top-level Go TestXxx function and runs every test in its own operating-system process. It captures verbose stdout/stderr for every test, including successful tests, and saves one log file per test.
 
-It uses only the Go standard library and invokes the Go toolchain (`go list` and `go test`). It does not modify the target project's source files.
+The runner compiles each package's test binary once, then invokes that binary repeatedly with an exact -test.run expression. This avoids asking the Go command to rebuild/relaunch the package for every individual test while preserving per-test process isolation.
+
+It uses only the Go standard library and does not modify the target project's source files.
 
 ## Requirements
 
-- Go 1.22 or newer to build `testrunner`
-- The target project must be a Go module root containing `go.mod`
-- The `go` executable must be available on `PATH` when running `testrunner`
+- Go 1.22 or newer to build testrunner
+- The target project must be a Go module root containing go.mod
+- The go executable must be available on PATH when running testrunner
 
 ## Build
 
-Build a Windows executable:
+    go build -o testrunner .
 
-```powershell
-go build -o testrunner.exe .
-```
+On Windows:
 
-Build for other platforms with the usual Go build command, for example:
-
-```bash
-go build -o testrunner .
-```
+    go build -o testrunner.exe .
 
 ## Usage
 
-```text
-testrunner [options] <go-project-directory>
-```
+    testrunner [options] <go-project-directory>
 
-### Windows (PowerShell or cmd.exe)
+Examples:
 
-```powershell
-.\testrunner.exe D:\workspace\my-go-project
-```
+    testrunner.exe D:\workspace\my-go-project
+    testrunner.exe -timeout 2m D:\workspace\my-go-project
+    testrunner.exe -timeout 0 D:\workspace\my-go-project
+    testrunner.exe -version
 
-### Windows (Cygwin)
-
-When running the Windows executable from a Cygwin shell, Unix-style `/cygdrive/<drive>/...` paths are supported and converted to Windows paths before the project directory is opened.
-
-For example:
-
-```bash
-./testrunner.exe /cygdrive/d/github/my-go-project
-```
-
-The path above is interpreted as:
-
-```text
-D:\github\my-go-project
-```
-
-This conversion applies to the Windows build. Other path formats are passed through unchanged.
-
-### Run from source
-
-You can also run the tool without building a separate executable:
-
-```powershell
-go run . D:\workspace\my-go-project
-```
+When running the Windows executable from Cygwin, /cygdrive/<drive>/... paths are converted to Windows paths.
 
 ## Options
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `-timeout duration` | `10m` | Maximum duration for each test invocation. Use `0` to disable the timeout. |
-| `-version` | — | Print the version and exit. |
+| -timeout duration | 10m | Maximum duration for each test process. Use 0 to disable the timeout. |
+| -version | — | Print version and exit. |
 
-Examples:
+## Execution model
 
-```powershell
-# Set a two-minute timeout for each test
-.\testrunner.exe -timeout 2m D:\workspace\my-go-project
+1. go list discovers packages and their source directories.
+2. go test -list=^Test discovers top-level test functions in each package.
+3. Packages with tests are compiled once using go test -c.
+4. The resulting test executable is started once per discovered test with an exact -test.run=^TestName$ expression, -test.v, and -test.parallel=1.
+5. Every test process is independent. A failing test does not prevent later tests from running.
+6. Package initialization and TestMain run for each individual test process, as they did with the previous isolated invocation model.
+7. Subtests created with t.Run remain part of their parent top-level test. Verbose output records their individual run/pass/fail events.
 
-# Disable the per-test timeout
-.\testrunner.exe -timeout 0 D:\workspace\my-go-project
+The test binary is built once per package and reused as an executable file; each test still starts a fresh process. Direct execution of the test binary does not use the go test successful-result cache, so every selected test actually runs.
 
-# Print the version
-.\testrunner.exe -version
-```
+## Output logs
 
-## Execution behavior
+Every discovered test gets a separate log under:
 
-1. `go list -e -f={{.ImportPath}} ./...` discovers packages in the target module.
-2. For each package, `go test -list=^Test` discovers top-level test functions.
-3. Each discovered test is invoked in its own `go test` process using an exact `-run` pattern, `-count=1`, and `-parallel=1`.
-4. Packages and tests run sequentially. A failed test does not prevent later tests from running.
-5. Subtests created with `t.Run` run as part of their parent top-level test; they are not separately enumerated.
-6. Package initialization and `TestMain` run again for each test process.
+    <target-project>/
+    └── test-logs/
+        └── <package>_<test>_<identity-hash>.log
 
-`-count=1` disables successful test-result caching. `-parallel=1` limits tests using `t.Parallel` to one concurrent test within each process.
+Each test log includes package, test name, status, start time, duration, invocation command, and verbose combined stdout/stderr. Successful tests are recorded as well as failures. Re-running the same test overwrites that test's previous log.
 
-## Failure logs
-
-Only failed test invocations and test-enumeration errors produce log files:
-
-```text
-<target-project>/
-└── errors/
-    └── <package>_<test>_<identity-hash>.log
-```
-
-The filename includes the package and test names. A short SHA-256 suffix prevents collisions when different package/test identities produce the same sanitized filename. Each log contains the package, test name, failure reason, command, start time, duration, combined stdout/stderr, and process error.
-
-Existing logs are not deleted. If the same test fails again, its corresponding log is overwritten with the latest failure.
+Package enumeration, test-binary build, and test execution failures are also recorded under errors/ where applicable. Existing log files are not automatically deleted.
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| `0` | All discovered tests passed (also returned when the project has no tests). |
-| `1` | One or more tests failed, or a package's tests could not be enumerated. |
-| `2` | Invalid arguments or a fatal project/discovery error. |
+| 0 | All discovered tests passed, or no tests were found. |
+| 1 | One or more tests failed, or package enumeration/build failed. |
+| 2 | Invalid arguments or a fatal project/discovery error. |
 
 ## Notes and limitations
 
-- Only top-level `TestXxx` functions are run. Benchmarks, fuzz targets, and examples are not run.
-- A package that cannot be compiled cannot provide an executable test list. Its enumeration error is written to `errors/`, and the runner continues with the next package.
-- The package is built for each selected test. This provides process isolation but can be slower than running all tests in one `go test` invocation.
-- Tests that depend on shared external state may behave differently when run in separate processes. Package initialization and `TestMain` execute once per invocation.
+- Only top-level TestXxx functions are run. Benchmarks, fuzz targets, and examples are not run.
+- A package that cannot be compiled cannot provide a test executable; the error is recorded and the runner continues with the next package.
+- Build flags, tags, coverage, race settings, and other custom go test options are not currently exposed by the CLI.
+- Each test has a fresh process, but tests within a package share the same compiled binary. Changes to source files during one runner invocation are not reflected until the next build.
+- Tests that depend on shared external state may still interact through that external state, even though their processes are isolated.

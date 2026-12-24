@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 var testNameRE = regexp.MustCompile("^Test[^\\s]*$")
 
@@ -26,14 +26,21 @@ type config struct {
 	timeout time.Duration
 }
 
+type packageInfo struct {
+	importPath string
+	dir        string
+}
+
 type runner struct {
 	cfg       config
 	logDir    string
+	errorDir  string
 	packages  int
 	total     int
 	passed    int
 	failed    int
 	listError int
+	buildErr  int
 	started   time.Time
 }
 
@@ -48,7 +55,7 @@ type commandResult struct {
 func main() {
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "Usage: testrunner [options] <go-project-directory>\n\n")
-		fmt.Fprintf(flag.CommandLine.Output(), "Run each top-level Go TestXxx function separately and save failures.\n\nOptions:\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "Discover and run each top-level Go TestXxx function in its own process.\n\nOptions:\n")
 		flag.PrintDefaults()
 	}
 	timeout := flag.Duration("timeout", 10*time.Minute, "maximum duration for each test invocation (0 disables the timeout)")
@@ -93,21 +100,20 @@ func main() {
 	}
 
 	r := &runner{
-		cfg:     config{root: root, timeout: *timeout},
-		logDir:  filepath.Join(root, "errors"),
-		started: time.Now(),
+		cfg:      config{root: root, timeout: *timeout},
+		logDir:   filepath.Join(root, "test-logs"),
+		errorDir: filepath.Join(root, "errors"),
+		started:  time.Now(),
 	}
 	if err := r.run(); err != nil {
 		fatal(err)
 	}
 	r.printSummary()
-	if r.failed > 0 || r.listError > 0 {
+	if r.failed > 0 || r.listError > 0 || r.buildErr > 0 {
 		os.Exit(1)
 	}
 }
 
-// cygwinPathToWindows converts /cygdrive/<drive>/... paths to Windows paths.
-// It is kept platform-independent so the conversion can be unit-tested on any host.
 func cygwinPathToWindows(path string) (string, bool) {
 	const prefix = "/cygdrive/"
 	if !strings.HasPrefix(path, prefix) || len(path) < len(prefix)+1 {
@@ -136,19 +142,19 @@ func fatal(err error) {
 }
 
 func (r *runner) run() error {
-	if err := r.ensureLogDir(); err != nil {
-		return err
+	if err := os.MkdirAll(r.logDir, 0o755); err != nil {
+		return fmt.Errorf("create test log directory: %w", err)
+	}
+	if err := os.MkdirAll(r.errorDir, 0o755); err != nil {
+		return fmt.Errorf("create error log directory: %w", err)
 	}
 	fmt.Printf("Project: %s\n", r.cfg.root)
-	packages, result := r.command(0, "go", "list", "-e", "-f={{.ImportPath}}", "./...")
+
+	output, result := r.command(0, "go", "list", "-e", "-f={{.ImportPath}}\t{{.Dir}}", "./...")
 	if result.err != nil {
 		return fmt.Errorf("go list ./... failed: %w\n%s", result.err, strings.TrimSpace(string(result.output)))
 	}
-	for _, line := range strings.Split(string(packages), "\n") {
-		pkg := strings.TrimSpace(line)
-		if pkg == "" {
-			continue
-		}
+	for _, pkg := range parsePackages(string(output)) {
 		r.packages++
 		if err := r.runPackage(pkg); err != nil {
 			return err
@@ -157,44 +163,103 @@ func (r *runner) run() error {
 	return nil
 }
 
-func (r *runner) runPackage(pkg string) error {
-	fmt.Printf("\n[PACKAGE] %s\n", pkg)
-	output, result := r.command(0, "go", "test", "-list=^Test", pkg)
+func parsePackages(output string) []packageInfo {
+	seen := make(map[string]struct{})
+	var packages []packageInfo
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.SplitN(strings.TrimSpace(line), "\t", 2)
+		if len(fields) != 2 || fields[0] == "" || fields[1] == "" {
+			continue
+		}
+		if _, ok := seen[fields[0]]; ok {
+			continue
+		}
+		seen[fields[0]] = struct{}{}
+		packages = append(packages, packageInfo{
+			importPath: fields[0],
+			dir:        filepath.Clean(fields[1]),
+		})
+	}
+	return packages
+}
+
+func (r *runner) runPackage(pkg packageInfo) error {
+	fmt.Printf("\n[PACKAGE] %s\n", pkg.importPath)
+
+	output, result := r.command(0, "go", "test", "-list=^Test", pkg.importPath)
 	if result.err != nil {
 		r.listError++
-		return r.writeLog(pkg, "<test-list>", result, "Could not enumerate tests in package")
+		return r.writeLog(pkg.importPath, "<test-list>", result, "Could not enumerate tests in package")
 	}
-
 	tests := parseTestNames(string(output))
 	fmt.Printf("  discovered %d top-level tests\n", len(tests))
+	if len(tests) == 0 {
+		return nil
+	}
+
+	tempDir, err := os.MkdirTemp("", "testrunner-build-*")
+	if err != nil {
+		return fmt.Errorf("create temporary build directory: %w", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	binaryName := sanitize(pkg.importPath) + "_" + shortHash(pkg.importPath) + ".test"
+	if runtime.GOOS == "windows" {
+		binaryName += ".exe"
+	}
+	binaryPath := filepath.Join(tempDir, binaryName)
+	_, buildResult := r.command(0, "go", "test", "-c", "-o", binaryPath, pkg.importPath)
+	if buildResult.err != nil {
+		r.buildErr++
+		return r.writeLog(pkg.importPath, "<build>", buildResult, "Could not compile package test binary")
+	}
+	if _, err := os.Stat(binaryPath); err != nil {
+		r.buildErr++
+		return r.writeLog(pkg.importPath, "<build>", commandResult{
+			output: []byte(err.Error()), err: err, command: "go test -c",
+			started: time.Now(),
+		}, "Test binary was not produced")
+	}
+
 	for _, name := range tests {
 		r.total++
 		fmt.Printf("  [RUN ] %s\n", name)
-		args := []string{"test", "-count=1", "-run=^" + regexp.QuoteMeta(name) + "$", "-parallel=1"}
-		if r.cfg.timeout > 0 {
-			args = append(args, "-timeout="+r.cfg.timeout.String())
+
+		args := []string{
+			"-test.run=^" + regexp.QuoteMeta(name) + "$",
+			"-test.v",
+			"-test.parallel=1",
+			"-test.timeout=" + r.cfg.timeout.String(),
 		}
-		args = append(args, pkg)
 		outerTimeout := r.cfg.timeout
 		if outerTimeout > 0 {
-			outerTimeout += 5 * time.Second // let the Go test timeout report its diagnostic first
+			outerTimeout += 5 * time.Second
 		}
-		_, testResult := r.command(outerTimeout, "go", args...)
+		_, testResult := r.commandInDir(outerTimeout, pkg.dir, binaryPath, args...)
+		status := "PASS"
 		if testResult.err != nil {
+			status = "FAIL"
 			r.failed++
 			fmt.Printf("  [FAIL] %s (%s)\n", name, testResult.duration.Round(time.Millisecond))
-			if err := r.writeLog(pkg, name, testResult, "Test failed"); err != nil {
+			if err := r.writeLog(pkg.importPath, name, testResult, "Test failed"); err != nil {
 				return err
 			}
 		} else {
 			r.passed++
 			fmt.Printf("  [PASS] %s (%s)\n", name, testResult.duration.Round(time.Millisecond))
 		}
+		if err := r.writeTestLog(pkg.importPath, name, status, testResult); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
 func (r *runner) command(timeout time.Duration, name string, args ...string) ([]byte, commandResult) {
+	return r.commandInDir(timeout, r.cfg.root, name, args...)
+}
+
+func (r *runner) commandInDir(timeout time.Duration, dir, name string, args ...string) ([]byte, commandResult) {
 	var ctx context.Context
 	var cancel context.CancelFunc
 	if timeout > 0 {
@@ -205,7 +270,7 @@ func (r *runner) command(timeout time.Duration, name string, args ...string) ([]
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir = r.cfg.root
+	cmd.Dir = dir
 	started := time.Now()
 	output, err := cmd.CombinedOutput()
 	if ctx.Err() == context.DeadlineExceeded {
@@ -233,24 +298,48 @@ func parseTestNames(output string) []string {
 	return tests
 }
 
-func (r *runner) ensureLogDir() error {
-	if err := os.MkdirAll(r.logDir, 0o755); err != nil {
-		return fmt.Errorf("create error log directory: %w", err)
+func shortHash(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:6])
+}
+
+func (r *runner) writeTestLog(pkg, test, status string, result commandResult) error {
+	filename := sanitize(pkg) + "_" + sanitize(test) + "_" + shortHash(pkg+"\x00"+test) + ".log"
+	path := filepath.Join(r.logDir, filename)
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "Package: %s\nTest: %s\nStatus: %s\nStarted: %s\nDuration: %s\n\n",
+		pkg, test, status, result.started.Format(time.RFC3339), result.duration)
+	fmt.Fprintf(&b, "Command: %s\n\n", result.command)
+	b.WriteString("========== Verbose test output (stdout + stderr) ==========\n")
+	if len(result.output) == 0 {
+		b.WriteString("<no output>\n")
+	} else {
+		b.Write(result.output)
+		if !strings.HasSuffix(string(result.output), "\n") {
+			b.WriteByte('\n')
+		}
 	}
+	if result.err != nil {
+		fmt.Fprintf(&b, "\n========== Process error ==========\n%s\n", result.err)
+	}
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		return fmt.Errorf("write test log %s: %w", path, err)
+	}
+	fmt.Printf("         output: %s\n", path)
 	return nil
 }
 
 func (r *runner) writeLog(pkg, test string, result commandResult, reason string) error {
-	if err := r.ensureLogDir(); err != nil {
-		return err
+	if err := os.MkdirAll(r.errorDir, 0o755); err != nil {
+		return fmt.Errorf("create error log directory: %w", err)
 	}
-	identity := pkg + "\x00" + test
-	sum := sha256.Sum256([]byte(identity))
-	filename := sanitize(pkg) + "_" + sanitize(test) + "_" + hex.EncodeToString(sum[:6]) + ".log"
-	path := filepath.Join(r.logDir, filename)
+	filename := sanitize(pkg) + "_" + sanitize(test) + "_" + shortHash(pkg+"\x00"+test) + ".log"
+	path := filepath.Join(r.errorDir, filename)
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Package: %s\nTest: %s\nReason: %s\nStarted: %s\nDuration: %s\n\n", pkg, test, reason, result.started.Format(time.RFC3339), result.duration)
+	fmt.Fprintf(&b, "Package: %s\nTest: %s\nReason: %s\nStarted: %s\nDuration: %s\n\n",
+		pkg, test, reason, result.started.Format(time.RFC3339), result.duration)
 	fmt.Fprintf(&b, "Command: %s\n\n", result.command)
 	b.WriteString("========== Combined output (stdout + stderr) ==========\n")
 	if len(result.output) == 0 {
@@ -265,9 +354,9 @@ func (r *runner) writeLog(pkg, test string, result commandResult, reason string)
 		fmt.Fprintf(&b, "\n========== Process error ==========\n%s\n", result.err)
 	}
 	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
-		return fmt.Errorf("write failure log %s: %w", path, err)
+		return fmt.Errorf("write error log %s: %w", path, err)
 	}
-	fmt.Printf("         log: %s\n", path)
+	fmt.Printf("         error: %s\n", path)
 	return nil
 }
 
@@ -297,6 +386,8 @@ func (r *runner) printSummary() {
 	fmt.Printf("Passed:         %d\n", r.passed)
 	fmt.Printf("Failed:         %d\n", r.failed)
 	fmt.Printf("Enumeration err:%d\n", r.listError)
+	fmt.Printf("Build errors:   %d\n", r.buildErr)
 	fmt.Printf("Elapsed:        %s\n", time.Since(r.started).Round(time.Millisecond))
-	fmt.Printf("Failure logs:   %s\n", r.logDir)
+	fmt.Printf("Test logs:      %s\n", r.logDir)
+	fmt.Printf("Error logs:     %s\n", r.errorDir)
 }
