@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -88,6 +89,31 @@ func TestWriteTestLog(t *testing.T) {
 	for _, want := range []string{"Status: PASS", "hello", "TestSample"} {
 		if !strings.Contains(string(content), want) {
 			t.Errorf("log does not contain %q", want)
+		}
+	}
+}
+
+func TestWriteErrorLogUsesFunctionName(t *testing.T) {
+	root := t.TempDir()
+	r := &runner{errorDir: filepath.Join(root, "errors")}
+	result := commandResult{
+		output: []byte("=== RUN   TestBroken\nboom\n--- FAIL: TestBroken (0.00s)\n"),
+		err: errors.New("exit status 1"),
+		command: "./sample.test -test.run=^TestBroken$",
+		started: time.Now(),
+		duration: time.Millisecond,
+	}
+	if err := r.writeLog("example.com/sample", "TestBroken", result, "Test failed"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(r.errorDir, "TestBroken.log")
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Package: example.com/sample", "Test: TestBroken", "boom", "exit status 1"} {
+		if !strings.Contains(string(content), want) {
+			t.Errorf("error log does not contain %q", want)
 		}
 	}
 }
