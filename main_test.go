@@ -16,11 +16,11 @@ func TestParseTestNames(t *testing.T) {
 }
 
 func TestParsePackages(t *testing.T) {
-	got := parsePackages("example.com/a\t/work/a\nexample.com/b\t/work/b\nexample.com/a\t/work/a\n")
+	got := parsePackages("example.com/a\t/work/a\t1\t0\nexample.com/b\t/work/b\t0\t0\nexample.com/a\t/work/a\t1\t0\n")
 	if len(got) != 2 {
 		t.Fatalf("unexpected packages: %#v", got)
 	}
-	if got[0].importPath != "example.com/a" || got[0].dir != filepath.Clean("/work/a") {
+	if got[0].importPath != "example.com/a" || got[0].dir != filepath.Clean("/work/a") || !got[0].hasTestFiles {
 		t.Fatalf("unexpected first package: %#v", got[0])
 	}
 }
