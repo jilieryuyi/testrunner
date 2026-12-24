@@ -27,8 +27,9 @@ type config struct {
 }
 
 type packageInfo struct {
-	importPath string
-	dir        string
+	importPath  string
+	dir         string
+	hasTestFiles bool
 }
 
 type runner struct {
@@ -150,7 +151,7 @@ func (r *runner) run() error {
 	}
 	fmt.Printf("Project: %s\n", r.cfg.root)
 
-	output, result := r.command(0, "go", "list", "-e", "-f={{.ImportPath}}\t{{.Dir}}", "./...")
+	output, result := r.command(0, "go", "list", "-e", "-f={{.ImportPath}}\t{{.Dir}}\t{{len .TestGoFiles}}\t{{len .XTestGoFiles}}", "./...")
 	if result.err != nil {
 		return fmt.Errorf("go list ./... failed: %w\n%s", result.err, strings.TrimSpace(string(result.output)))
 	}
@@ -167,17 +168,22 @@ func parsePackages(output string) []packageInfo {
 	seen := make(map[string]struct{})
 	var packages []packageInfo
 	for _, line := range strings.Split(output, "\n") {
-		fields := strings.SplitN(strings.TrimSpace(line), "\t", 2)
-		if len(fields) != 2 || fields[0] == "" || fields[1] == "" {
+		fields := strings.Split(strings.TrimSpace(line), "\t")
+		if len(fields) != 4 || fields[0] == "" || fields[1] == "" {
 			continue
 		}
 		if _, ok := seen[fields[0]]; ok {
 			continue
 		}
 		seen[fields[0]] = struct{}{}
+		testFiles := 0
+		fmt.Sscan(fields[2], &testFiles)
+		externalTestFiles := 0
+		fmt.Sscan(fields[3], &externalTestFiles)
 		packages = append(packages, packageInfo{
 			importPath: fields[0],
-			dir:        filepath.Clean(fields[1]),
+			dir: filepath.Clean(fields[1]),
+			hasTestFiles: testFiles+externalTestFiles > 0,
 		})
 	}
 	return packages
@@ -186,14 +192,7 @@ func parsePackages(output string) []packageInfo {
 func (r *runner) runPackage(pkg packageInfo) error {
 	fmt.Printf("\n[PACKAGE] %s\n", pkg.importPath)
 
-	output, result := r.command(0, "go", "test", "-list=^Test", pkg.importPath)
-	if result.err != nil {
-		r.listError++
-		return r.writeLog(pkg.importPath, "<test-list>", result, "Could not enumerate tests in package")
-	}
-	tests := parseTestNames(string(output))
-	fmt.Printf("  discovered %d top-level tests\n", len(tests))
-	if len(tests) == 0 {
+	if !pkg.hasTestFiles {
 		return nil
 	}
 
@@ -219,6 +218,17 @@ func (r *runner) runPackage(pkg packageInfo) error {
 			output: []byte(err.Error()), err: err, command: "go test -c",
 			started: time.Now(),
 		}, "Test binary was not produced")
+	}
+
+	listOutput, listResult := r.commandInDir(0, pkg.dir, binaryPath, "-test.list=^Test")
+	if listResult.err != nil {
+		r.listError++
+		return r.writeLog(pkg.importPath, "<test-list>", listResult, "Could not enumerate tests in compiled test binary")
+	}
+	tests := parseTestNames(string(listOutput))
+	fmt.Printf("  discovered %d top-level tests\n", len(tests))
+	if len(tests) == 0 {
+		return nil
 	}
 
 	for _, name := range tests {
