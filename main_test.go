@@ -1,8 +1,8 @@
 package main
 
 import (
-	"os"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
