@@ -43,14 +43,14 @@ When running the Windows executable from Cygwin, /cygdrive/<drive>/... paths are
 ## Execution model
 
 1. go list discovers packages, source directories, and whether test source files exist.
-2. Each package containing test files is compiled once using go test -c.
-3. The compiled test executable is invoked with -test.list=^Test to discover top-level tests.
-4. The executable is then started once per discovered test with an exact -test.run=^TestName$ expression, -test.v, and -test.parallel=1.
-5. Every test process is independent. A failing test does not prevent later tests from running.
-6. Package initialization and TestMain run for each listing and individual test process.
+2. For each package containing test files, go test -list=^Test . discovers top-level tests.
+3. The runner invokes go test separately for every discovered test, using an exact -run expression, -v, -count=1, and -parallel=1.
+4. Every test invocation is independent. A failing test does not prevent later tests from running.
+5. The runner does not explicitly build or retain a test binary. The Go tool performs its normal build as part of each go test invocation.
+6. Package initialization and TestMain run for the listing invocation and each individual test invocation.
 7. Subtests created with t.Run remain part of their parent top-level test. Verbose output records their individual run/pass/fail events.
 
-The test binary is built once per package and reused as an executable file; each test still starts a fresh process. Direct execution of the test binary does not use the go test successful-result cache, so every selected test actually runs.
+The -count=1 option disables successful-result caching, ensuring every selected test actually runs.
 
 ## Output logs
 
