@@ -54,15 +54,21 @@ The test binary is built once per package and reused as an executable file; each
 
 ## Output logs
 
-Every discovered test gets a separate log under:
+Every discovered test gets a separate execution log under:
 
     <target-project>/
     └── test-logs/
         └── <package>_<test>_<identity-hash>.log
 
-Each test log includes package, test name, status, start time, duration, invocation command, and verbose combined stdout/stderr. Successful tests are recorded as well as failures. Re-running the same test overwrites that test's previous log.
+Each execution log includes package, test name, status, start time, duration, invocation command, and verbose combined stdout/stderr.
 
-Package enumeration, test-binary build, and test execution failures are also recorded under errors/ where applicable. Existing log files are not automatically deleted.
+Failed test functions additionally get an error log at:
+
+    <target-project>/
+    └── errors/
+        └── <test-function-name>.log
+
+The error log includes package, test name, failure reason, start time, duration, invocation command, combined stdout/stderr, and process error. Re-running the same test overwrites its previous logs. Package build and test-list failures are also recorded under errors/ with package-qualified filenames because they do not correspond to a test function. Existing log files are not automatically deleted.
 
 ## Exit codes
 
