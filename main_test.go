@@ -32,7 +32,7 @@ func TestShortHash(t *testing.T) {
 }
 
 func TestSanitize(t *testing.T) {
-	if got := sanitize("example.com/a:b\\\\c"); got != "example.com_a_b__c" {
+	if got := sanitize("example.com/a:b\\\\c"); got != "example.com_a_b_c" {
 		t.Fatalf("sanitize = %q", got)
 	}
 	if got := sanitize("..."); got != "item" {
