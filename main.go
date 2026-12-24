@@ -344,7 +344,11 @@ func (r *runner) writeLog(pkg, test string, result commandResult, reason string)
 	if err := os.MkdirAll(r.errorDir, 0o755); err != nil {
 		return fmt.Errorf("create error log directory: %w", err)
 	}
-	filename := sanitize(pkg) + "_" + sanitize(test) + "_" + shortHash(pkg+"\x00"+test) + ".log"
+	filename := sanitize(test) + ".log"
+	// Package-level failures have no test function name; keep them distinct.
+	if strings.HasPrefix(test, "<") {
+		filename = sanitize(pkg) + "_" + sanitize(test) + "_" + shortHash(pkg+"\x00"+test) + ".log"
+	}
 	path := filepath.Join(r.errorDir, filename)
 
 	var b strings.Builder
