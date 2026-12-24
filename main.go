@@ -196,34 +196,13 @@ func (r *runner) runPackage(pkg packageInfo) error {
 		return nil
 	}
 
-	tempDir, err := os.MkdirTemp("", "testrunner-build-*")
-	if err != nil {
-		return fmt.Errorf("create temporary build directory: %w", err)
-	}
-	defer os.RemoveAll(tempDir)
-
-	binaryName := sanitize(pkg.importPath) + "_" + shortHash(pkg.importPath) + ".test"
-	if runtime.GOOS == "windows" {
-		binaryName += ".exe"
-	}
-	binaryPath := filepath.Join(tempDir, binaryName)
-	_, buildResult := r.command(0, "go", "test", "-c", "-o", binaryPath, pkg.importPath)
-	if buildResult.err != nil {
-		r.buildErr++
-		return r.writeLog(pkg.importPath, "<build>", buildResult, "Could not compile package test binary")
-	}
-	if _, err := os.Stat(binaryPath); err != nil {
-		r.buildErr++
-		return r.writeLog(pkg.importPath, "<build>", commandResult{
-			output: []byte(err.Error()), err: err, command: "go test -c",
-			started: time.Now(),
-		}, "Test binary was not produced")
-	}
-
-	listOutput, listResult := r.commandInDir(0, pkg.dir, binaryPath, "-test.list=^Test")
+	// Ask the Go tool to enumerate tests directly. No standalone test binary
+	// is built or retained; each selected test is run through its own go test
+	// invocation below.
+	listOutput, listResult := r.commandInDir(0, pkg.dir, "go", "test", "-list=^Test", ".")
 	if listResult.err != nil {
 		r.listError++
-		return r.writeLog(pkg.importPath, "<test-list>", listResult, "Could not enumerate tests in compiled test binary")
+		return r.writeLog(pkg.importPath, "<test-list>", listResult, "Could not enumerate tests")
 	}
 	tests := parseTestNames(string(listOutput))
 	fmt.Printf("  discovered %d top-level tests\n", len(tests))
@@ -236,16 +215,19 @@ func (r *runner) runPackage(pkg packageInfo) error {
 		fmt.Printf("  [RUN ] %s\n", name)
 
 		args := []string{
-			"-test.run=^" + regexp.QuoteMeta(name) + "$",
-			"-test.v",
-			"-test.parallel=1",
-			"-test.timeout=" + r.cfg.timeout.String(),
+			"test",
+			"-count=1",
+			"-run=^" + regexp.QuoteMeta(name) + "$",
+			"-v",
+			"-parallel=1",
+			"-timeout=" + r.cfg.timeout.String(),
+			".",
 		}
 		outerTimeout := r.cfg.timeout
 		if outerTimeout > 0 {
 			outerTimeout += 5 * time.Second
 		}
-		_, testResult := r.commandInDir(outerTimeout, pkg.dir, binaryPath, args...)
+		_, testResult := r.commandInDir(outerTimeout, pkg.dir, "go", args...)
 		status := "PASS"
 		if testResult.err != nil {
 			status = "FAIL"
