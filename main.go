@@ -150,6 +150,12 @@ func (r *runner) run() error {
 	if err := os.MkdirAll(r.errorDir, 0o755); err != nil {
 		return fmt.Errorf("create error log directory: %w", err)
 	}
+	store, err := openTestStore(filepath.Join(r.cfg.root, "test-results.sqlite"))
+	if err != nil {
+		return fmt.Errorf("open test result database: %w", err)
+	}
+	r.store = store
+	defer r.store.close()
 	fmt.Printf("Project: %s\n", r.cfg.root)
 
 	output, result := r.command(0, "go", "list", "-e", "-f={{.ImportPath}}\t{{.Dir}}\t{{len .TestGoFiles}}\t{{len .XTestGoFiles}}", "./...")
@@ -210,6 +216,10 @@ func (r *runner) runPackage(pkg packageInfo) error {
 	if len(tests) == 0 {
 		return nil
 	}
+	tests, err := r.store.failedFirst(pkg.dir, tests)
+	if err != nil {
+		return fmt.Errorf("load prior test results for %s: %w", pkg.importPath, err)
+	}
 
 	for _, name := range tests {
 		r.total++
@@ -230,9 +240,15 @@ func (r *runner) runPackage(pkg packageInfo) error {
 		}
 		_, testResult := r.commandInDir(outerTimeout, pkg.dir, "go", args...)
 		status := "PASS"
+		errMsg := ""
 		if testResult.err != nil {
 			status = "FAIL"
 			r.failed++
+			errMsg = strings.TrimSpace(string(testResult.output))
+			if errMsg != "" {
+				errMsg += "\n"
+			}
+			errMsg += testResult.err.Error()
 			fmt.Printf("  [FAIL] %s (%s)\n", name, testResult.duration.Round(time.Millisecond))
 			if err := r.writeLog(pkg.importPath, name, testResult, "Test failed"); err != nil {
 				return err
@@ -240,6 +256,9 @@ func (r *runner) runPackage(pkg packageInfo) error {
 		} else {
 			r.passed++
 			fmt.Printf("  [PASS] %s (%s)\n", name, testResult.duration.Round(time.Millisecond))
+		}
+		if err := r.store.record(pkg.dir, name, testResult.err == nil, errMsg); err != nil {
+			return fmt.Errorf("record result for %s/%s: %w", pkg.importPath, name, err)
 		}
 		if err := r.writeTestLog(pkg.importPath, name, status, testResult); err != nil {
 			return err
