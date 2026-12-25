@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 var testNameRE = regexp.MustCompile("^Test[^\\s]*$")
 
@@ -43,6 +43,7 @@ type runner struct {
 	listError int
 	buildErr  int
 	started   time.Time
+	store     *testStore
 }
 
 type commandResult struct {
