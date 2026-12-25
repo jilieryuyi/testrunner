@@ -4,7 +4,7 @@ testrunner discovers each top-level Go TestXxx function and runs every test in i
 
 The runner compiles each package's test binary once, uses that binary to discover tests, then invokes it repeatedly with an exact -test.run expression. This avoids asking the Go command to rebuild/relaunch the package for every individual test while preserving per-test process isolation.
 
-It uses only the Go standard library and does not modify the target project's source files.
+It uses Go plus a pure-Go SQLite driver and does not modify the target project's source files.
 
 ## Requirements
 
@@ -42,7 +42,7 @@ When running the Windows executable from Cygwin, /cygdrive/<drive>/... paths are
 
 ## Failed-test history (SQLite)
 
-The runner stores the latest result for each package directory and top-level test function in `test-results.sqlite` at the target module root. The SQLite table is:
+The runner stores the latest result for each package directory and top-level test function in `test-results.sqlite` at the target module root. The database file is created automatically on the first run; the pure-Go SQLite driver is downloaded by Go during the first build if it is not already cached. The SQLite table is:
 
 ```sql
 CREATE TABLE test_results (
