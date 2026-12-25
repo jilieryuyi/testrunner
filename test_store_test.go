@@ -1,7 +1,6 @@
 package main
 
 import (
-	"database/sql"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -86,5 +85,4 @@ func TestTestStoreSeparatesPackagePaths(t *testing.T) {
 	if count != 2 {
 		t.Fatalf("rows = %d, want 2", count)
 	}
-	var _ *sql.DB // Keep the test explicit that storage is backed by database/sql.
 }
