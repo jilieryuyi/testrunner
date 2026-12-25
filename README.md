@@ -40,6 +40,24 @@ When running the Windows executable from Cygwin, /cygdrive/<drive>/... paths are
 | -timeout duration | 10m | Maximum duration for each test process. Use 0 to disable the timeout. |
 | -version | — | Print version and exit. |
 
+## Failed-test history (SQLite)
+
+The runner stores the latest result for each package directory and top-level test function in `test-results.sqlite` at the target module root. The SQLite table is:
+
+```sql
+CREATE TABLE test_results (
+    path TEXT NOT NULL,
+    test_func TEXT NOT NULL,
+    pass INTEGER NOT NULL CHECK (pass IN (0, 1)),
+    err_msg TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (path, test_func)
+);
+```
+
+At the beginning of each run, previously recorded failures (`pass = 0`) are scheduled before all other currently discovered tests. Every discovered test still runs. After each test finishes, its row is immediately inserted or updated: failures store `pass = 0` and the captured output/process error in `err_msg`; successes store `pass = 1` and clear `err_msg`. This means a recovered test is automatically removed from the failure-first queue on the next run, and an interrupted run retains results for tests already completed.
+
+The database is local to the target project and is not committed by the runner itself.
+
 ## Execution model
 
 1. go list discovers packages, source directories, and whether test source files exist.
